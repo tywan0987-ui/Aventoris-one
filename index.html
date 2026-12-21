@@ -80,6 +80,7 @@ let revenue=db.invoices.filter(x=>x.Status==='Paid')
 const outstanding=db.invoices.filter(x=>x.Status!=='Paid').reduce((s,x)=>s+(Number(x.Amount)||0),0);
 const today=new Date();const localDate=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
 const upcoming=db.appointments.filter(x=>x.Date>=localDate).sort((a,b)=>(a.Date+' '+a.Time).localeCompare(b.Date+' '+b.Time)).slice(0,5);
+const overdue=db.invoices.filter(x=>x.Status==='Overdue').length;
 const openLeads=db.leads.filter(x=>!['Converted','Closed'].includes(x.Status)).length;
 app.innerHTML=`
 <h2>Executive Dashboard</h2>
@@ -91,6 +92,8 @@ app.innerHTML=`
 <div class="card">Paid Invoices<div class="number">$${revenue.toFixed(2)}</div></div>
 <div class="card">Invoices<div class="number">${db.invoices.length}</div></div>
 <div class="card">AI Systems<div class="number">${db.automation.length}</div></div>
+<div class="card">Active Workflows<div class="number">${db.workflows.filter(x=>x.Status==='Ready for review').length}</div></div>
+<div class="card">Overdue Invoices<div class="number">${overdue}</div></div>
 </div>
 <div class="card summary"><h3>Business snapshot</h3><p>Outstanding invoices: <strong>${outstanding.toFixed(2)}</strong></p><p>Open leads: <strong>${openLeads}</strong></p><p>Workflows awaiting review: <strong>${db.workflows.filter(x=>x.Status==='Ready for review').length}</strong></p></div>
 <h3>Quick actions</h3><div class="quick"><button onclick="show('clients')">Add client</button><button onclick="show('invoices')">Add invoice</button><button onclick="show('appointments')">Book appointment</button><button onclick="show('leads')">Add lead</button></div>
@@ -136,7 +139,7 @@ if(!session||busy)return;
 let record={};
 const kind=page, index=editing;
 types[kind].forEach((f,i)=>{record[f]=document.getElementById('f'+i).value.trim();});
-await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single());
+await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).eq('owner_id',session.user.id).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single());
 }
 function edit(i){
 if(!session||busy)return;
@@ -147,7 +150,7 @@ window.scrollTo(0,0);
 async function removeRecord(i){
 if(!session||busy||!confirm('Delete this record?'))return;
 const id=ids[page][i];
-await mutate(()=>cloud.from('business_records').delete().eq('id',id).select('id').single());
+await mutate(()=>cloud.from('business_records').delete().eq('id',id).eq('owner_id',session.user.id).select('id').single());
 }
 const account=document.getElementById('account');
 const nav=document.querySelector('nav');
