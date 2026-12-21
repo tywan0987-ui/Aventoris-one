@@ -23,7 +23,7 @@ input,select{width:100%;padding:13px;margin:6px 0 12px;background:#242424;color:
 .record{background:#1b1b1b;border:1px solid #333;padding:15px;margin:12px 0;border-radius:8px;overflow-wrap:anywhere}
 .record button{margin:8px 8px 0 0}
 .delete{background:#542323;color:white}
-footer{text-align:center;color:#888;padding:25px;font-size:11px}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.quick button{flex:1;min-width:120px}.summary{margin-top:16px}.summary p{margin:10px 0}footer{text-align:center;color:#888;padding:25px;font-size:11px}
 </style>
 </head>
 <body>
@@ -42,7 +42,7 @@ footer{text-align:center;color:#888;padding:25px;font-size:11px}
 <button onclick="show('workflows')">Workflow Center</button>
 </nav>
 <main id="app"></main>
-<footer>AVENTORIS GROUP | VERSION 1.0</footer>
+<footer>AVENTORIS GROUP | VERSION 1.1</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const types={
@@ -77,6 +77,10 @@ function render(){
 if(page==='dashboard'){
 let revenue=db.invoices.filter(x=>x.Status==='Paid')
 .reduce((s,x)=>s+(Number(x.Amount)||0),0);
+const outstanding=db.invoices.filter(x=>x.Status!=='Paid').reduce((s,x)=>s+(Number(x.Amount)||0),0);
+const today=new Date();const localDate=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+const upcoming=db.appointments.filter(x=>x.Date>=localDate).sort((a,b)=>(a.Date+' '+a.Time).localeCompare(b.Date+' '+b.Time)).slice(0,5);
+const openLeads=db.leads.filter(x=>!['Converted','Closed'].includes(x.Status)).length;
 app.innerHTML=`
 <h2>Executive Dashboard</h2>
 <p>Welcome to Aventoris One</p>
@@ -88,6 +92,9 @@ app.innerHTML=`
 <div class="card">Invoices<div class="number">${db.invoices.length}</div></div>
 <div class="card">AI Systems<div class="number">${db.automation.length}</div></div>
 </div>
+<div class="card summary"><h3>Business snapshot</h3><p>Outstanding invoices: <strong>${outstanding.toFixed(2)}</strong></p><p>Open leads: <strong>${openLeads}</strong></p><p>Workflows awaiting review: <strong>${db.workflows.filter(x=>x.Status==='Ready for review').length}</strong></p></div>
+<h3>Quick actions</h3><div class="quick"><button onclick="show('clients')">Add client</button><button onclick="show('invoices')">Add invoice</button><button onclick="show('appointments')">Book appointment</button><button onclick="show('leads')">Add lead</button></div>
+<div class="card summary"><h3>Upcoming appointments</h3>${upcoming.map(x=>`<p>${safe(x.Date)} ${safe(x.Time)} — ${safe(x.Client)} · ${safe(x.Service)}</p>`).join('')||'<p>No upcoming appointments.</p>'}</div>
 <h3>Business Command Center</h3>
 <p>Manage your clients, appointments, invoices, leads and automation systems from one platform.</p>`;
 return;
