@@ -39,6 +39,7 @@ footer{text-align:center;color:#888;padding:25px;font-size:11px}
 <button onclick="show('invoices')">Invoices</button>
 <button onclick="show('leads')">Leads</button>
 <button onclick="show('automation')">AI Systems</button>
+<button onclick="show('workflows')">Workflow Center</button>
 </nav>
 <main id="app"></main>
 <footer>AVENTORIS GROUP | VERSION 1.0</footer>
@@ -49,7 +50,8 @@ clients:['Name','Company','Email','Phone'],
 appointments:['Client','Service','Date','Time'],
 invoices:['Client','Amount','Status'],
 leads:['Name','Phone','Service','Status'],
-automation:['System Name','Client','Status']
+automation:['System Name','Client','Status'],
+workflows:['Workflow','Client','Channel','Due Date','Status','Instructions']
 };
 let db={};
 let ids={};
@@ -94,16 +96,18 @@ let fields=types[page];
 let item=editing>=0?db[page][editing]:{};
 let form=fields.map((f,i)=>{
 let val=safe(item[f]||'');
+if(page==='workflows' && ['Workflow','Channel'].includes(f)){const opts=f==='Workflow'?['Receptionist intake','Appointment booking','Invoice reminder','Customer support','Lead follow-up','Email or SMS']:['Manual','Phone','Email','SMS'];return `<label>${f}</label><select id="f${i}">${opts.map(o=>`<option ${item[f]===o?'selected':''}>${o}</option>`).join('')}</select>`;}
 if(f==='Status'){
-let options=page==='invoices'?['Unpaid','Paid','Overdue']:page==='leads'?['New','Contacted','Qualified','Converted','Closed']:['Planned','Active','Paused'];
+let options=page==='invoices'?['Unpaid','Paid','Overdue']:page==='leads'?['New','Contacted','Qualified','Converted','Closed']:page==='workflows'?['Draft','Ready for review','Completed','Paused']:['Planned','Active','Paused'];
 return `<label>${f}</label><select id="f${i}">${options.map(o=>`<option ${item[f]===o?'selected':''}>${o}</option>`).join('')}</select>`;
 }
-let type=({Date:'date',Time:'time',Email:'email',Phone:'tel',Amount:'number'})[f]||'text';
+let type=({Date:'date','Due Date':'date',Time:'time',Email:'email',Phone:'tel',Amount:'number'})[f]||'text';
 return `<label>${f}</label><input id="f${i}" type="${type}" value="${val}" ${f==='Amount'?'min="0" step="0.01"':''} ${i===0||f==='Amount'?'required':''}>`;
 }).join('');
 app.innerHTML=`
-<h2>${page==='automation'?'AI Systems':page.charAt(0).toUpperCase()+page.slice(1)}</h2>
+<h2>${page==='automation'?'AI Systems':page==='workflows'?'Workflow Center':page.charAt(0).toUpperCase()+page.slice(1)}</h2>
 <div class="card">
+${page==='workflows'?'<p>Planning only: these records do not place calls, send messages, or run automatically. Review and execute manually until providers are connected.</p>':''}
 <h3>${editing>=0?'Edit Record':'Add New Record'}</h3>
 <form onsubmit="save(event)">
 ${form}
