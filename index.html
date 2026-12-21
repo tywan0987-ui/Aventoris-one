@@ -31,7 +31,8 @@ footer{text-align:center;color:#888;padding:25px;font-size:11px}
 <h1>AVENTORIS ONE</h1>
 <p>INTELLIGENT BUSINESS MANAGEMENT</p>
 </header>
-<nav>
+<section id="account" style="padding:18px;max-width:1000px;margin:auto"></section>
+<nav hidden style="display:none">
 <button onclick="show('dashboard')">Dashboard</button>
 <button onclick="show('clients')">Clients</button>
 <button onclick="show('appointments')">Appointments</button>
@@ -41,6 +42,7 @@ footer{text-align:center;color:#888;padding:25px;font-size:11px}
 </nav>
 <main id="app"></main>
 <footer>AVENTORIS GROUP | VERSION 1.0</footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const types={
 clients:['Name','Company','Email','Phone'],
@@ -50,12 +52,10 @@ leads:['Name','Phone','Service','Status'],
 automation:['System Name','Client','Status']
 };
 let db={};
-try{
-db=JSON.parse(localStorage.getItem('aventoris-one')||'{}');
-}catch(e){db={}}
-Object.keys(types).forEach(k=>{
-if(!Array.isArray(db[k]))db[k]=[];
-});
+let ids={};
+let session=null;
+let busy=false;
+const cloud=window.supabase.createClient('https://ldrecjcegzoznvvxwmsn.supabase.co','sb_publishable_x9DrX19R9ISeoRBQsdlsg_wTHwdmx4');
 let page='dashboard';
 let editing=-1;
 const app=document.getElementById('app');
@@ -65,16 +65,8 @@ return String(v??'').replace(/[&<>"']/g,c=>({
 '"':'&quot;',"'":'&#39;'
 }[c]));
 }
-function persist(){
-try{
-localStorage.setItem('aventoris-one',JSON.stringify(db));
-return true;
-}catch(e){
-alert('Unable to save on this device.');
-return false;
-}
-}
 function show(p){
+if(!session||busy)return;
 page=p;
 editing=-1;
 render();
@@ -127,30 +119,69 @@ ${fields.map(f=>`<p><strong>${f}:</strong> ${safe(r[f])}</p>`).join('')}
 <button class="delete" onclick="removeRecord(${i})">Delete</button>
 </div>`).join('')||'<p>No records yet.</p>'}`;
 }
-function save(e){
+async function save(e){
 e.preventDefault();
+if(!session||busy)return;
 let record={};
-types[page].forEach((f,i)=>{
-record[f]=document.getElementById('f'+i).value.trim();
-});
-if(editing>=0)db[page][editing]=record;
-else db[page].push(record);
-persist();
-show(page);
+const kind=page, index=editing;
+types[kind].forEach((f,i)=>{record[f]=document.getElementById('f'+i).value.trim();});
+await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single());
 }
 function edit(i){
+if(!session||busy)return;
 editing=i;
 render();
 window.scrollTo(0,0);
 }
-function removeRecord(i){
-if(confirm('Delete this record?')){
-db[page].splice(i,1);
-persist();
-show(page);
+async function removeRecord(i){
+if(!session||busy||!confirm('Delete this record?'))return;
+const id=ids[page][i];
+await mutate(()=>cloud.from('business_records').delete().eq('id',id).select('id').single());
 }
+const account=document.getElementById('account');
+const nav=document.querySelector('nav');
+function clearRecords(){db={};ids={};Object.keys(types).forEach(k=>{db[k]=[];ids[k]=[];});}
+async function load(){
+const owner=session.user.id;
+let rows=[];
+for(let offset=0;;offset+=500){
+const {data,error}=await cloud.from('business_records').select('id,kind,data').eq('owner_id',owner).order('created_at').order('id').range(offset,offset+499);
+if(error)throw error;
+rows.push(...data);
+if(data.length<500)break;
 }
-show('dashboard');
+if(session?.user.id!==owner)return;
+clearRecords();
+for(const r of rows){if(Object.hasOwn(types,r.kind)&&r.data&&typeof r.data==='object'){db[r.kind].push(r.data);ids[r.kind].push(r.id);}}
+}
+async function mutate(action){
+busy=true;
+try{const {error}=await action();if(error)throw error;await load();editing=-1;}
+catch(e){alert('Cloud operation could not be confirmed: '+e.message);}
+finally{busy=false;if(session)render();}
+}
+function loginScreen(){
+clearRecords();nav.style.display='none';app.textContent='';
+account.innerHTML='<div class="card"><h2>Secure account</h2><form id="login"><label>Email</label><input id="email" type="email" autocomplete="email" required><label>Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required><button type="submit">Sign in</button> <button type="button" id="signup">Create account</button></form><p id="message" role="status"></p></div>';
+const form=document.getElementById('login');
+form.onsubmit=e=>{e.preventDefault();authenticate(false);};
+document.getElementById('signup').onclick=()=>{if(form.reportValidity())authenticate(true);};
+}
+async function authenticate(signup){
+if(busy)return;busy=true;
+const email=document.getElementById('email').value.trim(),password=document.getElementById('password').value;
+try{const {data,error}=await (signup?cloud.auth.signUp({email,password}):cloud.auth.signInWithPassword({email,password}));if(error)throw error;if(!data.session){document.getElementById('message').textContent='Check your email for confirmation, then sign in.';}else{await enter(data.session);}}
+catch(e){const m=document.getElementById('message');if(m)m.textContent=e.message;}
+finally{busy=false;}
+}
+async function enter(s){
+session=s;clearRecords();nav.style.display='none';app.textContent='';
+account.innerHTML='<p>Loading cloud records...</p>';
+try{await load();if(session!==s)return;account.innerHTML='<span>Cloud account: '+safe(s.user.email)+'</span> <button id="logout">Sign out</button> <button id="refresh">Refresh records</button>';document.getElementById('logout').onclick=async()=>{if(busy)return;const {error}=await cloud.auth.signOut();if(error){alert(error.message);return;}session=null;loginScreen();};document.getElementById('refresh').onclick=()=>{if(!busy)mutate(async()=>({error:null}));};nav.hidden=false;nav.style.display='flex';page='dashboard';editing=-1;render();}
+catch(e){session=null;loginScreen();document.getElementById('message').textContent='Unable to load cloud records: '+e.message;}
+}
+cloud.auth.onAuthStateChange((event,s)=>{if(event==='SIGNED_OUT'){session=null;loginScreen();}else if(event==='TOKEN_REFRESHED'&&session){session=s;}});
+(async()=>{try{const {data,error}=await cloud.auth.getSession();if(error)throw error;if(data.session)await enter(data.session);else loginScreen();}catch(e){loginScreen();document.getElementById('message').textContent=e.message;}})();
 </script>
 </body>
 </html>
