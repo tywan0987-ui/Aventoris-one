@@ -57,6 +57,9 @@ let db={};
 let ids={};
 let session=null;
 let busy=false;
+const incoming=new URLSearchParams(location.hash.slice(1));
+const recoveryLink=incoming.get('type')==='recovery';
+const linkError=incoming.has('error')||new URLSearchParams(location.search).has('error');
 const cloud=window.supabase.createClient('https://ldrecjcegzoznvvxwmsn.supabase.co','sb_publishable_x9DrX19R9yISeoRBQsdlsg_wTHwdmx4');
 let page='dashboard';
 let editing=-1;
@@ -176,7 +179,18 @@ finally{busy=false;if(session)render();}
 }
 function loginScreen(){
 clearRecords();nav.style.display='none';app.textContent='';
-account.innerHTML='<div class="card"><h2>Secure account</h2><form id="login"><label>Email</label><input id="email" type="email" autocomplete="email" required><label>Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required><button type="submit">Sign in</button> <button type="button" id="signup">Create account</button></form><p id="message" role="status"></p></div>';
+account.innerHTML='<div class="card"><h2>Secure account</h2><form id="login"><label>Email</label><input id="email" type="email" autocomplete="email" required><label>Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required><button type="submit">Sign in</button> <button type="button" id="signup">Create account</button> <button type="button" id="forgot">Forgot password?</button></form><p id="message" role="status"></p></div>';
+document.getElementById('forgot').onclick=async()=>{
+const email=document.getElementById('email'), message=document.getElementById('message');
+if(busy||!email.reportValidity())return;
+busy=true;
+message.textContent='Requesting a reset link…';
+try{
+const {error}=await cloud.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.origin+location.pathname});
+if(error)throw error;
+message.textContent='If this account exists, check your email and spam folder for the reset link.';
+}catch(e){message.textContent=e.message;}finally{busy=false;}
+};
 const form=document.getElementById('login');
 form.onsubmit=e=>{e.preventDefault();authenticate(false);};
 document.getElementById('signup').onclick=()=>{if(form.reportValidity())authenticate(true);};
@@ -194,8 +208,48 @@ account.innerHTML='<p>Loading cloud records...</p>';
 try{await load();if(session!==s)return;account.innerHTML='<span>Cloud account: '+safe(s.user.email)+'</span> <button id="logout">Sign out</button> <button id="refresh">Refresh records</button>';document.getElementById('logout').onclick=async()=>{if(busy)return;const {error}=await cloud.auth.signOut();if(error){alert(error.message);return;}session=null;loginScreen();};document.getElementById('refresh').onclick=()=>{if(!busy)mutate(async()=>({error:null}));};nav.hidden=false;nav.style.display='flex';page='dashboard';editing=-1;render();}
 catch(e){session=null;loginScreen();document.getElementById('message').textContent='Unable to load cloud records: '+e.message;}
 }
-cloud.auth.onAuthStateChange((event,s)=>{if(event==='SIGNED_OUT'){session=null;loginScreen();}else if(event==='TOKEN_REFRESHED'&&session){session=s;}});
-(async()=>{try{const {data,error}=await cloud.auth.getSession();if(error)throw error;if(data.session)await enter(data.session);else loginScreen();}catch(e){loginScreen();document.getElementById('message').textContent=e.message;}})();
+
+function passwordScreen(s){
+session=null;clearRecords();nav.style.display='none';app.textContent='';
+account.innerHTML='<div class="card"><h2>Reset password</h2><form id="reset"><label>New password (8 characters minimum)<input type="password" autocomplete="new-password" required minlength="8"></label><label>Confirm password<input type="password" autocomplete="new-password" required minlength="8"></label><button>Save new password</button></form><p role="status"></p></div>';
+const form=document.getElementById('reset'), status=account.querySelector('[role=status]');
+form.onsubmit=async e=>{
+e.preventDefault();
+if(busy)return;
+const password=form.elements[0].value;
+if(password!==form.elements[1].value){status.textContent='Passwords do not match.';return;}
+busy=true;
+try{
+const current=await cloud.auth.getSession();
+if(current.data.session?.user.id!==s.user.id)throw Error('Session changed. Request a new link.');
+const {error}=await cloud.auth.updateUser({password});
+if(error)throw error;
+await enter(current.data.session);
+if(session)alert('Password updated.');
+}catch(e){status.textContent=e.message;}finally{busy=false;}
+};
+}
+let recovering=false;
+cloud.auth.onAuthStateChange((event,s)=>{
+if(event==='SIGNED_OUT'){recovering=false;session=null;loginScreen();}
+else if(event==='PASSWORD_RECOVERY'&&s){recovering=true;passwordScreen(s);}
+else if(session&&s&&session.user.id!==s.user.id){location.reload();}
+else if(event==='TOKEN_REFRESHED'&&session){session=s;}
+});
+(async()=>{
+try{
+const {data,error}=await cloud.auth.getSession();
+if(recovering)return;
+if(error)throw error;
+if(linkError||recoveryLink&&!data.session){
+history.replaceState(null,'',location.pathname);
+throw Error('This link is invalid or expired. Enter your email and tap Forgot password? for a new link.');
+}
+if(recoveryLink&&data.session&&incoming.get('access_token')===data.session.access_token)passwordScreen(data.session);
+else if(data.session)await enter(data.session);
+else loginScreen();
+}catch(e){loginScreen();document.getElementById('message').textContent=e.message;}
+})();
 </script>
 </body>
 </html>
