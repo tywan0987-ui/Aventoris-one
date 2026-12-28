@@ -175,6 +175,29 @@ function reviewQueue(){
  });
  return '<h2>Follow-ups</h2><p>Review upcoming confirmations and missed calls logged under Leads. Mark confirmations sent or leads contacted after handling them. No messages are sent automatically.</p><dialog id="preview"></dialog>'+ (tasks.join('')||'<p>Nothing waiting for review.</p>');
 }
+function testBilling(){
+if(session?.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da')return '';
+return '<details><summary class="gold">Stripe · Sandbox subscriptions</summary><p>Test only · Each first payment includes $499 setup. Use test details only.</p>'+
+[['Starter',197,'8x26oGgEyd7o3JQ7kK3Nm01'],['Growth',397,'fZu00i5ZU9Vc0xE5cC3Nm02'],['Pro',697,'fZu00i9c6gjA5RYcF43Nm03']].map(([name,fee,link])=>'<p><a style="color:#e5c260" target="_blank" rel="noopener noreferrer" href="https://buy.stripe.com/test_'+link+'">'+name+' · $'+(fee+499).toLocaleString('en-US')+' first, then $'+fee+'/month ↗</a></p>').join('')+
+'<button type="button" onclick="readStripe(this)">Check test payments</button><div id="testResults" aria-live="polite"></div><p>Read only. Test payments never activate service or change your invoices.</p></details>';
+}
+async function readStripe(button){
+const box=document.getElementById('testResults');
+button.disabled=true;box.textContent='Checking Stripe…';
+try{
+const {data,error}=await cloud.functions.invoke('av-stripe-test-status',{body:{}});
+if(error)throw error;
+if(data.message){box.textContent=data.message;return;}
+box.textContent=data.limited?'First 500 subscriptions checked':data.rows.length?'Latest invoice per subscription':'No matching test subscriptions.';
+for(const r of data.rows){
+const p=document.createElement('p');
+p.style.overflowWrap='anywhere';
+p.textContent=r.plan+' · '+r.status+' · Invoice '+r.invoice+(r.paid==null?'':' · $'+(r.paid/100).toFixed(2)+' paid')+' · '+r.subscription;
+box.append(p);
+}
+}catch{box.textContent='Could not check Stripe. Sign in again or retry later.'}
+finally{button.disabled=false;}
+}
 function render(){
 if(page==='portal'){app.innerHTML=portal();return;}
 if(page==='queue'){app.innerHTML=reviewQueue();return;}
@@ -236,7 +259,7 @@ app.innerHTML=`
 <div class="card">
 ${page==='workflows'?'<p>Planning only: these records do not place calls, send messages, or run automatically. Review and execute manually until providers are connected.</p>':''}
 ${page==='clients'?'<p>Save a partial profile under Onboarding. Mark Active after verifying each step. Settings are for your records only. These settings do not change Ava or collect payment. Portal access requires Active status, a matching verified email and the ID shown in the client’s portal. Pause or disable access to stop future reads.</p>':''}
-${page==='invoices'?'<p>Invoices are tracked manually. Saving does not collect payment.</p><details><summary class="gold">Stripe · Test checkout</summary><p>AI Receptionist · $1 USD per month in the sandbox. Use test details only. This checkout does not update invoices or activate accounts.</p><a style="color:#e5c260" target="_blank" rel="noopener noreferrer" href="https://buy.stripe.com/test_4gMaEWdsm0kC1BIcF43Nm00">Open Stripe test checkout ↗</a></details>':''}
+${page==='invoices'?'<p>Invoices are tracked manually. Saving does not collect payment.</p>' + testBilling():''}
 <h3>${editing>=0?'Edit Record':'Add New Record'}</h3>
 ${page==='appointments'?'<p>All times are Phoenix time. Bookings stay in Aventoris One.</p>':''}<form onsubmit="save(event)">
 ${form}
