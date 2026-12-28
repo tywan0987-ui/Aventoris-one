@@ -24,6 +24,7 @@ input,select{width:100%;padding:13px;margin:6px 0 12px;background:#242424;color:
 .record button{margin:8px 8px 0 0}
 .delete{background:#542323;color:white}
 .quick{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.quick button{flex:1;min-width:120px}.summary{margin-top:16px}.summary p{margin:10px 0}footer{text-align:center;color:#888;padding:25px;font-size:11px}
+dialog,textarea{color:#eee;background:#191919;border:1px solid #80632f;border-radius:10px;padding:16px;width:min(92%,460px);overflow-wrap:anywhere}dialog::backdrop{background:#000b}textarea{width:100%;font:inherit;margin:8px 0}button{min-height:44px;margin-block:3px}.gold{color:#edca72}.card,#account{min-width:0;overflow-wrap:anywhere}.card p{line-height:1.5}
 </style>
 </head>
 <body>
@@ -40,16 +41,16 @@ input,select{width:100%;padding:13px;margin:6px 0 12px;background:#242424;color:
 <button onclick="show('leads')">Leads</button>
 <button onclick="show('automation')">AI Systems</button>
 <button onclick="show('workflows')">Workflow Center</button>
-</nav>
+<button onclick="show('reception')">Reception</button></nav>
 <main id="app"></main>
-<footer>AVENTORIS GROUP | VERSION 1.1</footer>
+<footer>AVENTORIS GROUP | VERSION 1.2</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const types={
 clients:['Name','Company','Email','Phone'],
-appointments:['Client','Service','Date','Time'],
-invoices:['Client','Amount','Status'],
-leads:['Name','Phone','Service','Status'],
+appointments:['Client','Service','Date','Time','Email','Phone'],
+invoices:['Client','Amount','Status','Due Date','Email'],
+leads:['Name','Phone','Service','Status','Email','Notes'],
 automation:['System Name','Client','Status'],
 workflows:['Workflow','Client','Channel','Due Date','Status','Instructions']
 };
@@ -76,14 +77,58 @@ page=p;
 editing=-1;
 render();
 }
+function phoenixDate(){
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Phoenix',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const get=k=>parts.find(p=>p.type===k).value;
+ return get('year')+'-'+get('month')+'-'+get('day');
+}
+function late(r){return r.Status!=='Paid'&&(r.Status==='Overdue'||(r['Due Date']&&r['Due Date']<phoenixDate()))}
+function fromLead(i){
+ if(busy||!session)return;
+ const r=db.leads[i];
+ show('appointments');
+ ['Name','Service','','','Email','Phone'].forEach((k,n)=>{if(k)document.getElementById('f'+n).value=r[k]||''});
+ document.getElementById('f2').focus();
+}
+function greeting(){
+ if(!window.speechSynthesis)return alert('Voice playback is unavailable on this device.');
+ speechSynthesis.cancel();
+ speechSynthesis.speak(new SpeechSynthesisUtterance(document.getElementById('scriptText').innerText));
+}
+function draft(kind,i){
+ if(busy||!session)return;
+ const r=db[kind][i], booking=kind==='appointments';
+ if(!r||(!booking&&r.Status==='Paid'))return;
+ const title=booking?'Appointment confirmation':'Invoice reminder';
+ const note=booking?'Your appointment for '+(r.Service||'service')+' is booked for '+r.Date+' at '+r.Time+' (Phoenix time). Please reply if you need to reschedule.':'This is a reminder about your outstanding invoice for $'+Number(r.Amount).toFixed(2)+(r['Due Date']?', due '+r['Due Date']:'')+'. If you have already paid, please disregard this message.';
+ const body='Hi '+r.Client+',\n\n'+note+'\n\nThank you.';
+ const box=document.getElementById('preview');
+ box.innerHTML='<h3>'+title+'</h3><p>Review before sending. Nothing has been sent.</p><label>Recipient<input type="email" required value="'+safe(r.Email)+'"></label><label>Message<textarea rows="8">'+safe(body)+'</textarea></label><button>Open email app</button> <button onclick="this.parentNode.close()">Close</button>';
+ box.querySelector('button').onclick=()=>{
+ const to=box.querySelector('input');
+ if(!to.reportValidity())return;
+ location.href='mailto:'+encodeURIComponent(to.value)+'?subject='+encodeURIComponent(title)+'&body='+encodeURIComponent(box.querySelector('textarea').value);
+ };
+ box.showModal();
+}
+function actions(kind,r,i){
+ if(kind==='leads')return '<button onclick="fromLead('+i+')">Book appointment</button> ';
+ if(kind==='appointments'&&r.Date&&r.Time)return '<button onclick="draft(\'appointments\','+i+')">Review confirmation</button> ';
+ if(kind==='invoices'&&r.Status!=='Paid')return (late(r)?'<p class="gold">Past due</p>':'')+'<button onclick="draft(\'invoices\','+i+')">Review reminder</button> ';
+ return '';
+}
 function render(){
+if(page==='reception'){
+ app.innerHTML=`<h2>Reception desk</h2><div class="card"><strong class="gold">Practice call · No phone connected</strong><p id="scriptText">Thanks for calling Aventoris Group. What service do you need? May I have your name and the best number to reach you?</p><button onclick="greeting()">Play greeting</button></div><h3>Caller details</h3><form class="card" onsubmit="save(event)"><label>Name<input required id="f0"></label><label>Callback number<input required type="tel" id="f1"></label><label>Service requested<input id="f2" required></label><input type="hidden" id="f3" value="New"><label>Email (optional)<input type="email" id="f4"></label><label>Notes<textarea id="f5"></textarea></label><button>Save to leads</button></form>`;
+ return;
+}
 if(page==='dashboard'){
 let revenue=db.invoices.filter(x=>x.Status==='Paid')
 .reduce((s,x)=>s+(Number(x.Amount)||0),0);
 const outstanding=db.invoices.filter(x=>x.Status!=='Paid').reduce((s,x)=>s+(Number(x.Amount)||0),0);
-const today=new Date();const localDate=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+const localDate=phoenixDate();
 const upcoming=db.appointments.filter(x=>x.Date>=localDate).sort((a,b)=>(a.Date+' '+a.Time).localeCompare(b.Date+' '+b.Time)).slice(0,5);
-const overdue=db.invoices.filter(x=>x.Status==='Overdue').length;
+const overdue=db.invoices.filter(late).length;
 const openLeads=db.leads.filter(x=>!['Converted','Closed'].includes(x.Status)).length;
 app.innerHTML=`
 <h2>Executive Dashboard</h2>
@@ -99,7 +144,7 @@ app.innerHTML=`
 <div class="card">Overdue Invoices<div class="number">${overdue}</div></div>
 </div>
 <div class="card summary"><h3>Business snapshot</h3><p>Outstanding invoices: <strong>${outstanding.toFixed(2)}</strong></p><p>Open leads: <strong>${openLeads}</strong></p><p>Workflows awaiting review: <strong>${db.workflows.filter(x=>x.Status==='Ready for review').length}</strong></p></div>
-<h3>Quick actions</h3><div class="quick"><button onclick="show('clients')">Add client</button><button onclick="show('invoices')">Add invoice</button><button onclick="show('appointments')">Book appointment</button><button onclick="show('leads')">Add lead</button></div>
+<dialog id="preview"></dialog><div class="card summary"><h3>Invoice follow-up</h3>${db.invoices.map((r,i)=>late(r)?`<p>${safe(r.Client)} · $${Number(r.Amount).toFixed(2)}</p><button onclick="draft('invoices',${i})">Review reminder</button>`:'').join('')||'<p>No past-due invoices.</p>'}<p>Refresh records to check again. Emails require your approval in your email app.</p></div><h3>Quick actions</h3><div class="quick"><button onclick="show('reception')">Take a call</button><button onclick="show('clients')">Add client</button><button onclick="show('invoices')">Add invoice</button><button onclick="show('appointments')">Book appointment</button><button onclick="show('leads')">Add lead</button></div>
 <div class="card summary"><h3>Upcoming appointments</h3>${upcoming.map(x=>`<p>${safe(x.Date)} ${safe(x.Time)} — ${safe(x.Client)} · ${safe(x.Service)}</p>`).join('')||'<p>No upcoming appointments.</p>'}</div>
 <h3>Business Command Center</h3>
 <p>Manage your clients, appointments, invoices, leads and automation systems from one platform.</p>`;
@@ -110,29 +155,30 @@ let item=editing>=0?db[page][editing]:{};
 let form=fields.map((f,i)=>{
 let val=safe(item[f]||'');
 if(page==='workflows' && ['Workflow','Channel'].includes(f)){const opts=f==='Workflow'?['Receptionist intake','Appointment booking','Invoice reminder','Customer support','Lead follow-up','Email or SMS']:['Manual','Phone','Email','SMS'];return `<label>${f}</label><select id="f${i}">${opts.map(o=>`<option ${item[f]===o?'selected':''}>${o}</option>`).join('')}</select>`;}
+if(f==='Notes')return `<label>Notes<textarea id="f${i}">${val}</textarea></label>`;
 if(f==='Status'){
 let options=page==='invoices'?['Unpaid','Paid','Overdue']:page==='leads'?['New','Contacted','Qualified','Converted','Closed']:page==='workflows'?['Draft','Ready for review','Completed','Paused']:['Planned','Active','Paused'];
 return `<label>${f}</label><select id="f${i}">${options.map(o=>`<option ${item[f]===o?'selected':''}>${o}</option>`).join('')}</select>`;
 }
 let type=({Date:'date','Due Date':'date',Time:'time',Email:'email',Phone:'tel',Amount:'number'})[f]||'text';
-return `<label>${f}</label><input id="f${i}" type="${type}" value="${val}" ${f==='Amount'?'min="0" step="0.01"':''} ${i===0||f==='Amount'?'required':''}>`;
+return `<label>${f}</label><input id="f${i}" type="${type}" value="${val}" ${f==='Amount'?'min="0" step="0.01"':''} ${i===0||f==='Amount'||(page==='appointments'&&['Date','Time'].includes(f))?'required':''}>`;
 }).join('');
 app.innerHTML=`
 <h2>${page==='automation'?'AI Systems':page==='workflows'?'Workflow Center':page.charAt(0).toUpperCase()+page.slice(1)}</h2>
 <div class="card">
 ${page==='workflows'?'<p>Planning only: these records do not place calls, send messages, or run automatically. Review and execute manually until providers are connected.</p>':''}
 <h3>${editing>=0?'Edit Record':'Add New Record'}</h3>
-<form onsubmit="save(event)">
+${page==='appointments'?'<p>All times are Phoenix time. Bookings stay in Aventoris One.</p>':''}<form onsubmit="save(event)">
 ${form}
 <button type="submit">Save Record</button>
 ${editing>=0?'<button type="button" onclick="show(page)">Cancel</button>':''}
 </form>
 </div>
-<h3>Saved Records</h3>
+<dialog id="preview"></dialog><h3>Saved Records</h3>
 ${db[page].map((r,i)=>`
 <div class="record">
 ${fields.map(f=>`<p><strong>${f}:</strong> ${safe(r[f])}</p>`).join('')}
-<button onclick="edit(${i})">Edit</button>
+${actions(page,r,i)}<button onclick="edit(${i})">Edit</button>
 <button class="delete" onclick="removeRecord(${i})">Delete</button>
 </div>`).join('')||'<p>No records yet.</p>'}`;
 }
@@ -140,9 +186,11 @@ async function save(e){
 e.preventDefault();
 if(!session||busy)return;
 let record={};
-const kind=page, index=editing;
+const intake=page==='reception',kind=intake?'leads':page, index=editing;
 types[kind].forEach((f,i)=>{record[f]=document.getElementById('f'+i).value.trim();});
-await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).eq('owner_id',session.user.id).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single());
+if(!record[types[kind][0]])return alert('Enter a name.');
+if(kind==='appointments'&&db.appointments.some((a,i)=>i!==index&&a.Date===record.Date&&a.Time===record.Time))return alert('This start time is already booked. Choose another time.');
+await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).eq('owner_id',session.user.id).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single(),intake?'leads':kind);
 }
 function edit(i){
 if(!session||busy)return;
@@ -171,11 +219,12 @@ if(session?.user.id!==owner)return;
 clearRecords();
 for(const r of rows){if(Object.hasOwn(types,r.kind)&&r.data&&typeof r.data==='object'){db[r.kind].push(r.data);ids[r.kind].push(r.id);}}
 }
-async function mutate(action){
+async function mutate(action,destination=page){
+let success=false;
 busy=true;
-try{const {error}=await action();if(error)throw error;await load();editing=-1;}
+try{const {error}=await action();if(error)throw error;await load();if(session)page=destination;editing=-1;success=true;}
 catch(e){alert('Cloud operation could not be confirmed: '+e.message);}
-finally{busy=false;if(session)render();}
+finally{busy=false;if(session&&success)render();}
 }
 function loginScreen(){
 clearRecords();nav.style.display='none';app.textContent='';
