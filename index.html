@@ -236,7 +236,7 @@ app.innerHTML=`
 <div class="card">
 ${page==='workflows'?'<p>Planning only: these records do not place calls, send messages, or run automatically. Review and execute manually until providers are connected.</p>':''}
 ${page==='clients'?'<p>Save a partial profile under Onboarding. Mark Active after verifying each step. Settings are for your records only. These settings do not change Ava or collect payment. Portal access requires Active status, a matching verified email and the ID shown in the client’s portal. Pause or disable access to stop future reads.</p>':''}
-${page==='invoices'?'<p>Save for tracking only. Review the due date before saving. No payment is collected.</p>':''}
+${page==='invoices'?'<p>Invoices are tracked manually. Saving does not collect payment.</p><details><summary class="gold">Stripe · Test checkout</summary><p>AI Receptionist · $1 USD per month in the sandbox. Use test details only. This checkout does not update invoices or activate accounts.</p><a style="color:#e5c260" target="_blank" rel="noopener noreferrer" href="https://buy.stripe.com/test_4gMaEWdsm0kC1BIcF43Nm00">Open Stripe test checkout ↗</a></details>':''}
 <h3>${editing>=0?'Edit Record':'Add New Record'}</h3>
 ${page==='appointments'?'<p>All times are Phoenix time. Bookings stay in Aventoris One.</p>':''}<form onsubmit="save(event)">
 ${form}
