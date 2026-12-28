@@ -41,16 +41,16 @@ dialog,textarea{color:#eee;background:#191919;border:1px solid #80632f;border-ra
 <button onclick="show('leads')">Leads</button>
 <button onclick="show('automation')">AI Systems</button>
 <button onclick="show('workflows')">Workflow Center</button>
-<button onclick="show('reception')">Reception</button></nav>
+<button onclick="show('reception')">Reception</button><button onclick="show('queue')">Follow-ups</button><button onclick="show('portal')">Client portal</button></nav>
 <main id="app"></main>
 <footer>AVENTORIS GROUP | VERSION 1.2</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const types={
-clients:['Name','Company','Email','Phone','Plan','Monthly fee','Next invoice','Business hours and time zone','Greeting','Escalation phone','Agreement signed','Routing tested','Booking tested','Billing verified','Stage'],
-appointments:['Client','Service','Date','Time','Email','Phone'],
+clients:['Name','Company','Email','Phone','Plan','Monthly fee','Next invoice','Business hours and time zone','Greeting','Escalation phone','Agreement signed','Routing tested','Booking tested','Billing verified','Stage','Portal account ID','Portal access'],
+appointments:['Client','Service','Date','Time','Email','Phone','Confirmation sent'],
 invoices:['Client','Amount','Status','Due Date','Email'],
-leads:['Name','Phone','Service','Status','Email','Notes'],
+leads:['Name','Phone','Service','Status','Email','Notes','Missed call'],
 automation:['System Name','Client','Status'],
 workflows:['Workflow','Client','Channel','Due Date','Status','Instructions']
 };
@@ -87,6 +87,7 @@ function fromLead(i){
  if(busy||!session)return;
  const r=db.leads[i];
  show('appointments');
+ document.getElementById('workspace').value=r._workspace||'';
  ['Name','Service','','','Email','Phone'].forEach((k,n)=>{if(k)document.getElementById('f'+n).value=r[k]||''});
  document.getElementById('f2').focus();
 }
@@ -122,6 +123,7 @@ function prepareInvoice(i){
  if(!r.Company||!due||!(Number(r['Monthly fee'])>0))return alert('Add the company, monthly fee and next invoice date first.');
  if(db.invoices.some(x=>x.Client===r.Company&&x['Due Date']===due))return alert('An invoice already exists for this company and date. Review Invoices first.');
  show('invoices');
+ document.getElementById('workspace').value=ids.clients[i];
  [r.Company,r['Monthly fee'],'Unpaid',due,r.Email].forEach((v,n)=>document.getElementById('f'+n).value=v||'');
  document.getElementById('f0').focus();
 }
@@ -139,12 +141,43 @@ function actions(kind,r,i){
  }
  if(kind==='appointments'&&/^\[Ava demo\]/i.test(r.Service))return '<p class="gold">Demo booking only. No dispatch or customer confirmation.</p>';
 
+ if(kind==='leads'&&demo(r))return '<p>Demo lead · private</p>';
  if(kind==='leads')return '<button onclick="fromLead('+i+')">Book appointment</button> ';
  if(kind==='appointments'&&r.Date&&r.Time)return '<button onclick="draft(\'appointments\','+i+')">Review confirmation</button> ';
  if(kind==='invoices'&&r.Status!=='Paid')return (late(r)?'<p class="gold">Past due</p>':'')+'<button onclick="draft(\'invoices\','+i+')">Review reminder</button> ';
  return '';
 }
+let shared=[];
+const routed=['appointments','invoices','leads'];
+function demo(r){return /^\[Ava demo\]/i.test(r.Service)||/^Ava phone demo/i.test(r.Notes)}
+function workspaceName(r){
+ const c=db.clients[ids.clients.indexOf(r._workspace)];
+ return c?(c.Company||c.Name):'Private';
+}
+function workspaceField(r){
+ if(!routed.includes(page)||demo(r))return '';
+ return '<label>Share with business<select id="workspace"><option value="">Private · owner only</option>'+db.clients.map((c,i)=>'<option value="'+safe(ids.clients[i])+'" '+(ids.clients[i]===r._workspace?'selected':'')+'>'+safe(c.Company||c.Name)+' · '+safe(c.Email)+'</option>').join('')+'</select></label><p>Assigned records become visible when portal access is enabled. Keep test records private.</p>';
+}
+function portal(){
+ return '<h2>Client portal</h2><p>Signed in as '+safe(session.user.email)+'</p><details><summary>My account ID</summary><p style="overflow-wrap:anywhere">'+safe(session.user.id)+'</p><p>Give this ID and your verified email to your Aventoris contact to request access. Never share your password.</p></details>'+
+ (shared.map(c=>'<section class="card"><h3>'+safe(c.company)+'</h3><p>Read only · Phoenix time</p>'+routed.map(k=>{
+ const rows=c.records.filter(r=>r.kind===k);
+ return '<h3>'+k[0].toUpperCase()+k.slice(1)+' · '+rows.length+'</h3>'+rows.map(r=>'<div class="record">'+Object.entries(r.data).map(([f,v])=>'<p><strong>'+safe(f)+'</strong> '+safe(v||'—')+'</p>').join('')+'</div>').join('');
+ }).join('')+'</section>').join('')||'<p>No business has shared records with this account yet.</p>');
+}
+function reviewQueue(){
+ const tasks=[];
+ db.appointments.forEach((r,i)=>{
+ if(!demo(r)&&r.Date>=phoenixDate()&&r.Time&&r['Confirmation sent']!=='Yes')tasks.push('<div class="record"><p>'+safe(r.Client)+' · '+safe(r.Date)+' '+safe(r.Time)+' Phoenix</p>'+actions('appointments',r,i)+'<button onclick="show(\'appointments\');edit('+i+')">Update status</button></div>');
+ });
+ db.leads.forEach((r,i)=>{
+ if(!demo(r)&&r.Status==='New'&&r['Missed call']==='Yes')tasks.push('<div class="record"><p>Missed call · '+safe(r.Name)+' · '+safe(r.Phone)+'</p><button onclick="show(\'leads\');edit('+i+')">Review callback</button></div>');
+ });
+ return '<h2>Follow-ups</h2><p>Review upcoming confirmations and missed calls logged under Leads. Mark confirmations sent or leads contacted after handling them. No messages are sent automatically.</p><dialog id="preview"></dialog>'+ (tasks.join('')||'<p>Nothing waiting for review.</p>');
+}
 function render(){
+if(page==='portal'){app.innerHTML=portal();return;}
+if(page==='queue'){app.innerHTML=reviewQueue();return;}
 if(page==='reception'){
  app.innerHTML=`<h2>Reception desk</h2><div class="card"><strong class="gold">Practice call · No phone connected</strong><p id="scriptText">Thanks for calling Aventoris Group. What service do you need? May I have your name and the best number to reach you?</p><button onclick="greeting()">Play greeting</button></div><h3>Caller details</h3><form class="card" onsubmit="save(event)"><label>Name<input required id="f0"></label><label>Callback number<input required type="tel" id="f1"></label><label>Service requested<input id="f2" required></label><input type="hidden" id="f3" value="New"><label>Email (optional)<input type="email" id="f4"></label><label>Notes<textarea id="f5"></textarea></label><button>Save to leads</button></form>`;
  return;
@@ -180,6 +213,10 @@ return;
 let fields=types[page];
 let item=editing>=0?db[page][editing]:{};
 let form=fields.map((f,i)=>{
+if(['Confirmation sent','Missed call','Portal access'].includes(f)){
+ const choices=f==='Portal access'?['Disabled','Enabled']:['No','Yes'];
+ return '<label>'+f+'<select id="f'+i+'">'+choices.map(x=>'<option '+(item[f]===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>';
+}
 if(page==='clients'&&(checks.includes(f)||f==='Stage')){
  const opts=f==='Stage'?['Onboarding','Active','Paused']:['No','Yes'];
  return '<label>'+f+'<select id="f'+i+'">'+opts.map(x=>'<option '+(item[f]===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>';
@@ -198,11 +235,12 @@ app.innerHTML=`
 <h2>${page==='automation'?'AI Systems':page==='workflows'?'Workflow Center':page.charAt(0).toUpperCase()+page.slice(1)}</h2>
 <div class="card">
 ${page==='workflows'?'<p>Planning only: these records do not place calls, send messages, or run automatically. Review and execute manually until providers are connected.</p>':''}
-${page==='clients'?'<p>Save a partial profile under Onboarding. Mark Active after verifying each step. Settings are for your records only. They do not change Ava, send invoices or collect payment.</p>':''}
+${page==='clients'?'<p>Save a partial profile under Onboarding. Mark Active after verifying each step. Settings are for your records only. These settings do not change Ava or collect payment. Portal access requires Active status, a matching verified email and the ID shown in the client’s portal. Pause or disable access to stop future reads.</p>':''}
 ${page==='invoices'?'<p>Save for tracking only. Review the due date before saving. No payment is collected.</p>':''}
 <h3>${editing>=0?'Edit Record':'Add New Record'}</h3>
 ${page==='appointments'?'<p>All times are Phoenix time. Bookings stay in Aventoris One.</p>':''}<form onsubmit="save(event)">
 ${form}
+${workspaceField(item)}
 <button type="submit">Save Record</button>
 ${editing>=0?'<button type="button" onclick="show(page)">Cancel</button>':''}
 </form>
@@ -211,7 +249,7 @@ ${editing>=0?'<button type="button" onclick="show(page)">Cancel</button>':''}
 ${db[page].map((r,i)=>`
 <div class="record">
 ${fields.map(f=>`<p><strong>${f}:</strong> ${safe(r[f])}</p>`).join('')}
-${actions(page,r,i)}<button onclick="edit(${i})">Edit</button>
+${routed.includes(page)?'<p>Business · '+safe(workspaceName(r))+'</p>':''}${actions(page,r,i)}<button onclick="edit(${i})">Edit</button>
 <button class="delete" onclick="removeRecord(${i})">Delete</button>
 </div>`).join('')||'<p>No records yet.</p>'}`;
 }
@@ -220,10 +258,17 @@ e.preventDefault();
 if(!session||busy)return;
 let record={};
 const intake=page==='reception',kind=intake?'leads':page, index=editing;
-types[kind].forEach((f,i)=>{record[f]=document.getElementById('f'+i).value.trim();});
+const target=document.getElementById('workspace');
+if(target?.value)record._workspace=target.value;
+types[kind].forEach((f,i)=>{record[f]=document.getElementById('f'+i)?.value.trim()||'';});
+if(kind==='clients'&&record['Portal access']==='Enabled'){
+ if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(record['Portal account ID'])||!record.Email)return alert('Enter the verified client email and account ID from their Client portal.');
+ if(record.Stage==='Active'&&!confirm('Allow '+record.Email+' to read assigned leads, appointments and invoices for '+record.Company+'?'))return;
+}
+if(record._workspace&&record._workspace!==db[kind][index]?._workspace&&!confirm('Assign this record to '+workspaceName(record)+'? It will be shared when access is active.'))return;
 if(kind==='clients'&&record.Stage==='Active'&&pending(record).length)return alert('Complete before activation — '+pending(record).join(', '));
 if(!record[types[kind][0]])return alert('Enter a name.');
-if(kind==='appointments'&&db.appointments.some((a,i)=>i!==index&&a.Date===record.Date&&Math.abs(Date.parse('2000-01-01T'+a.Time+'Z')-Date.parse('2000-01-01T'+record.Time+'Z'))<3600000))return alert('This overlaps a one-hour appointment. Choose another time.');
+if(kind==='appointments'&&db.appointments.some((a,i)=>i!==index&&(a._workspace||'')===(record._workspace||'')&&a.Date===record.Date&&Math.abs(Date.parse('2000-01-01T'+a.Time+'Z')-Date.parse('2000-01-01T'+record.Time+'Z'))<3600000))return alert('This overlaps a one-hour appointment. Choose another time.');
 await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).eq('owner_id',session.user.id).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single(),intake?'leads':kind);
 }
 function edit(i){
@@ -233,13 +278,14 @@ render();
 window.scrollTo(0,0);
 }
 async function removeRecord(i){
+if(page==='clients'&&routed.some(k=>db[k].some(r=>r._workspace===ids.clients[i])))return alert('Pause this business or unassign its records before deleting it.');
 if(!session||busy||!confirm('Delete this record?'))return;
 const id=ids[page][i];
 await mutate(()=>cloud.from('business_records').delete().eq('id',id).eq('owner_id',session.user.id).select('id').single());
 }
 const account=document.getElementById('account');
 const nav=document.querySelector('nav');
-function clearRecords(){db={};ids={};Object.keys(types).forEach(k=>{db[k]=[];ids[k]=[];});}
+function clearRecords(){shared=[];db={};ids={};Object.keys(types).forEach(k=>{db[k]=[];ids[k]=[];});}
 async function load(){
 const owner=session.user.id;
 let rows=[];
@@ -249,8 +295,11 @@ if(error)throw error;
 rows.push(...data);
 if(data.length<500)break;
 }
+const access=await cloud.rpc('av_client_view');
 if(session?.user.id!==owner)return;
 clearRecords();
+if(access.error)throw access.error;
+shared=access.data||[];
 for(const r of rows){if(Object.hasOwn(types,r.kind)&&r.data&&typeof r.data==='object'){db[r.kind].push(r.data);ids[r.kind].push(r.id);}}
 }
 async function mutate(action,destination=page){
@@ -288,7 +337,7 @@ finally{busy=false;}
 async function enter(s){
 session=s;clearRecords();nav.style.display='none';app.textContent='';
 account.innerHTML='<p>Loading cloud records...</p>';
-try{await load();if(session!==s)return;account.innerHTML='<span>Cloud account: '+safe(s.user.email)+'</span> <button id="logout">Sign out</button> <button id="refresh">Refresh records</button>';document.getElementById('logout').onclick=async()=>{if(busy)return;const {error}=await cloud.auth.signOut();if(error){alert(error.message);return;}session=null;loginScreen();};document.getElementById('refresh').onclick=()=>{if(!busy)mutate(async()=>({error:null}));};nav.hidden=false;nav.style.display='flex';page='dashboard';editing=-1;render();}
+try{await load();if(session!==s)return;account.innerHTML='<span>Cloud account: '+safe(s.user.email)+'</span> <button id="logout">Sign out</button> <button id="refresh">Refresh records</button>';document.getElementById('logout').onclick=async()=>{if(busy)return;const {error}=await cloud.auth.signOut();if(error){alert(error.message);return;}session=null;loginScreen();};document.getElementById('refresh').onclick=()=>{if(!busy)mutate(async()=>({error:null}));};nav.hidden=false;nav.style.display='flex';page=shared.length?'portal':'dashboard';editing=-1;render();}
 catch(e){session=null;loginScreen();document.getElementById('message').textContent='Unable to load cloud records: '+e.message;}
 }
 
