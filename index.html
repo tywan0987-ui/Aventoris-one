@@ -177,10 +177,29 @@ function reviewQueue(){
 }
 function testBilling(){
 if(session?.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da')return '';
-return '<details><summary class="gold">Stripe · Sandbox subscriptions</summary><p>Test only · Each first payment includes $499 setup. Use test details only.</p>'+
+queueMicrotask(refreshBilling);
+return '<section class="card"><h3>Stripe · Live invoice activity</h3><div id="avLive" aria-live="polite">Checking invoice history…</div><p>Latest 30 events · Refreshes every minute. Review new paid clients under Clients → Onboarding before activating service.</p></section><details><summary class="gold">Stripe · Sandbox subscriptions</summary><p>Test only · Each first payment includes $499 setup. Use test details only.</p>'+
 [['Starter',197,'8x26oGgEyd7o3JQ7kK3Nm01'],['Growth',397,'fZu00i5ZU9Vc0xE5cC3Nm02'],['Pro',697,'fZu00i9c6gjA5RYcF43Nm03']].map(([name,fee,link])=>'<p><a style="color:#e5c260" target="_blank" rel="noopener noreferrer" href="https://buy.stripe.com/test_'+link+'">'+name+' · $'+(fee+499).toLocaleString('en-US')+' first, then $'+fee+'/month ↗</a></p>').join('')+
 '<button type="button" onclick="readStripe(this)">Check test payments</button><div id="testResults" aria-live="polite"></div><p>Read only. Test payments never activate service or change your invoices.</p></details>';
 }
+async function refreshBilling(){
+ const box=document.getElementById('avLive');
+ if(!box||!session||session.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da'||box.dataset.loading)return;
+ box.dataset.loading='1';
+ try{
+ const {data,error}=await cloud.from('av_billing_events').select('occurred,plan,state,paid_cents,invoice').order('occurred',{ascending:false}).order('received_at',{ascending:false}).limit(30);
+ if(error)throw error;
+ box.textContent=data.length?'':'No live invoice events yet. Confirm Stripe activation and webhook setup before taking payments.';
+ for(const r of data){
+ const p=document.createElement('p');
+ p.style.overflowWrap='anywhere';
+ p.textContent=new Date(r.occurred*1000).toLocaleString()+' · '+r.plan+' · '+r.state.replaceAll('_',' ')+' · $'+(r.paid_cents/100).toFixed(2)+' paid · '+r.invoice;
+ box.append(p);
+ }
+ }catch{box.textContent='Invoice history unavailable. Retrying in one minute.'}
+ finally{delete box.dataset.loading;}
+}
+setInterval(()=>{if(!document.hidden)refreshBilling()},60000);
 async function readStripe(button){
 const box=document.getElementById('testResults');
 button.disabled=true;box.textContent='Checking Stripe…';
