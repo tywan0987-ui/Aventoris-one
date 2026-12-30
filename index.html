@@ -48,8 +48,8 @@ dialog,textarea{color:#eee;background:#191919;border:1px solid #80632f;border-ra
 <script>
 const types={
 clients:['Name','Company','Email','Phone','Plan','Monthly fee','Next invoice','Business hours and time zone','Greeting','Escalation phone','Agreement signed','Routing tested','Booking tested','Billing verified','Stage','Portal account ID','Portal access'],
-appointments:['Client','Service','Date','Time','Email','Phone','Confirmation sent','Reminder sent'],
-invoices:['Client','Amount','Status','Due Date','Email'],
+appointments:['Client','Service','Date','Time','Email','Phone','Confirmation sent','Reminder sent','Email opt-in','SMS opt-in'],
+invoices:['Client','Amount','Status','Due Date','Email','Phone','Email opt-in','SMS opt-in'],
 leads:['Name','Phone','Service','Status','Email','Notes','Missed call','Follow-up date'],
 automation:['System Name','Client','Status'],
 workflows:['Workflow','Client','Channel','Due Date','Status','Instructions']
@@ -205,6 +205,19 @@ function dueTasks(){
  });
  return rows;
 }
+function reminderPanel(){
+ if(session?.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da')return '';
+ queueMicrotask(async()=>{
+ const box=document.getElementById('avReminders');
+ if(!box)return;
+ try{
+ const {data:r,error}=await cloud.rpc('av_reminder_health');
+ if(error||!r||Date.now()-Date.parse(r.checked)>1200000)throw Error();
+ box.textContent='Email '+(r.email?'enabled':'off')+' · Text '+(r.sms?'enabled':'off')+' · '+r.issues+' unresolved attempts in 7 days';
+ }catch{box.textContent='Scheduler status unavailable. Check before sending manually.'}
+ });
+ return '<section class="card"><h3>Automatic reminders</h3><p class="gold" id="avReminders">Checking delivery settings…</p><p>Only select Yes with permission for that channel and contact. Applies to unassigned Aventoris records only. Checks every 10 minutes from 9 AM to 6 PM Phoenix time for appointments within 24 hours and unpaid invoices due today. Excludes demos. Review provider history before sending manually.</p></section>';
+}
 function reviewQueue(){
  const tasks=dueTasks();
  db.appointments.forEach((r,i)=>{
@@ -218,7 +231,7 @@ function reviewQueue(){
  db.leads.forEach((r,i)=>{
  if(!demo(r)&&r.Status==='New'&&r['Missed call']==='Yes')tasks.push('<div class="record"><p>Missed call · '+safe(r.Name)+' · '+safe(r.Phone)+'</p><button onclick="show(\'leads\');edit('+i+')">Review callback</button></div>');
  });
- return '<h2>Follow-ups</h2><p>Review onboarding, billing, scheduled callbacks and confirmations. Clear or advance follow-up dates after contact. Mark confirmations sent or leads contacted after handling them. No messages are sent automatically.</p><dialog id="preview"></dialog>'+ (tasks.join('')||'<p>Nothing waiting for review.</p>');
+ return '<h2>Follow-ups</h2>'+reminderPanel()+'<p>Review onboarding, billing, scheduled callbacks and confirmations. Clear or advance follow-up dates after contact. Mark confirmations sent or leads contacted after handling them. No messages are sent automatically.</p><dialog id="preview"></dialog>'+ (tasks.join('')||'<p>Nothing waiting for review.</p>');
 }
 function testBilling(){
 if(session?.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da')return '';
@@ -301,7 +314,7 @@ return;
 let fields=types[page];
 let item=editing>=0?db[page][editing]:{};
 let form=fields.map((f,i)=>{
-if(['Confirmation sent','Reminder sent','Missed call','Portal access'].includes(f)){
+if(['Confirmation sent','Reminder sent','Email opt-in','SMS opt-in','Missed call','Portal access'].includes(f)){
  const choices=f==='Portal access'?['Disabled','Enabled']:['No','Yes'];
  return '<label>'+f+'<select id="f'+i+'">'+choices.map(x=>'<option '+(item[f]===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>';
 }
@@ -325,6 +338,7 @@ app.innerHTML=`
 ${page==='workflows'?'<p>Planning only: these records do not place calls, send messages, or run automatically. Review and execute manually until providers are connected.</p>':''}
 ${page==='clients'?'<p>Save a partial profile under Onboarding. Mark Active after verifying each step. Settings are for your records only. These settings do not change Ava or collect payment. Portal access requires Active status, a matching verified email and the ID shown in the client’s portal. Pause or disable access to stop future reads.</p>':''}
 ${page==='invoices'?'<p>Invoices are tracked manually. Saving does not collect payment.</p>' + testBilling():''}
+${['appointments','invoices'].includes(page)?reminderPanel():''}
 <h3>${editing>=0?'Edit Record':'Add New Record'}</h3>
 ${page==='appointments'?'<p>All times are Phoenix time. Bookings stay in Aventoris One.</p>':''}<form onsubmit="save(event)">
 ${form}
@@ -349,6 +363,15 @@ const intake=page==='reception',kind=intake?'leads':page, index=editing;
 const target=document.getElementById('workspace');
 if(target?.value)record._workspace=target.value;
 types[kind].forEach((f,i)=>{record[f]=document.getElementById('f'+i)?.value.trim()||'';});
+if(['appointments','invoices'].includes(kind)){
+ const old=db[kind][index]||{};
+ for(const [ch,field] of [['Email','Email'],['SMS','Phone']]){
+ if(record[ch+' opt-in']!=='Yes')continue;
+ if(!record[field]||field==='Phone'&&!/^1?[2-9][0-9]{9}$/.test(record.Phone.replace(/[^0-9]/g,'')))return alert('Check the '+field+' before opting in.');
+ if(record._workspace||demo(record))return alert('Turn off both reminder opt-ins for assigned or demo records.');
+ if((old[ch+' opt-in']!=='Yes'||old[field]!==record[field])&&!confirm('Confirm permission for '+ch+' reminders to '+record[field]+' when delivery is enabled.'))return;
+ }
+}
 if(kind==='clients'&&record['Portal access']==='Enabled'){
  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(record['Portal account ID'])||!record.Email)return alert('Enter the verified client email and account ID from their Client portal.');
  if(record.Stage==='Active'&&!confirm('Allow '+record.Email+' to read assigned leads, appointments and invoices for '+record.Company+'?'))return;
