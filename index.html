@@ -48,9 +48,9 @@ dialog,textarea{color:#eee;background:#191919;border:1px solid #80632f;border-ra
 <script>
 const types={
 clients:['Name','Company','Email','Phone','Plan','Monthly fee','Next invoice','Business hours and time zone','Greeting','Escalation phone','Agreement signed','Routing tested','Booking tested','Billing verified','Stage','Portal account ID','Portal access'],
-appointments:['Client','Service','Date','Time','Email','Phone','Confirmation sent'],
+appointments:['Client','Service','Date','Time','Email','Phone','Confirmation sent','Reminder sent'],
 invoices:['Client','Amount','Status','Due Date','Email'],
-leads:['Name','Phone','Service','Status','Email','Notes','Missed call'],
+leads:['Name','Phone','Service','Status','Email','Notes','Missed call','Follow-up date'],
 automation:['System Name','Client','Status'],
 workflows:['Workflow','Client','Channel','Due Date','Status','Instructions']
 };
@@ -96,11 +96,11 @@ function greeting(){
  speechSynthesis.cancel();
  speechSynthesis.speak(new SpeechSynthesisUtterance(document.getElementById('scriptText').innerText));
 }
-function draft(kind,i){
+function draft(kind,i,remind=false){
  if(busy||!session)return;
  const r=db[kind][i], booking=kind==='appointments';
- if(!r||(!booking&&r.Status==='Paid'))return;
- const title=booking?'Appointment confirmation':'Invoice reminder';
+ if(!r||demo(r)||(!booking&&r.Status==='Paid'))return;
+ const title=remind?'Appointment reminder':booking?'Appointment confirmation':'Invoice reminder';
  const note=booking?'Your appointment for '+(r.Service||'service')+' is booked for '+r.Date+' at '+r.Time+' (Phoenix time). Please reply if you need to reschedule.':'This is a reminder about your outstanding invoice for $'+Number(r.Amount).toFixed(2)+(r['Due Date']?', due '+r['Due Date']:'')+'. If you have already paid, please disregard this message.';
  const body='Hi '+r.Client+',\n\n'+note+'\n\nThank you.';
  const box=document.getElementById('preview');
@@ -165,15 +165,60 @@ function portal(){
  return '<h3>'+k[0].toUpperCase()+k.slice(1)+' · '+rows.length+'</h3>'+rows.map(r=>'<div class="record">'+Object.entries(r.data).map(([f,v])=>'<p><strong>'+safe(f)+'</strong> '+safe(v||'—')+'</p>').join('')+'</div>').join('');
  }).join('')+'</section>').join('')||'<p>No business has shared records with this account yet.</p>');
 }
+function launchDesk(){
+ if(session?.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da')return '';
+ return `<details class="card"><summary class="gold">Sales demos &amp; prospecting</summary>
+ <p>Pick a trade to practice a call. These examples use fictional details and save nothing.</p>
+ <label>Trade<select onchange="sampleCall(this.value)"><option>HVAC</option><option>Plumbing</option><option>Electrical</option></select></label>
+ <div id="sample"></div>
+ <p>Ask the owner how they handle calls during jobs. Offer a ten-minute demo. Save interested businesses as Leads with a follow-up date.</p>
+ <button onclick="show('leads')">Add prospect</button> <button onclick="show('queue')">Review follow-ups</button>
+ </details>`;
+}
+function sampleCall(trade){
+ const job={HVAC:'an AC tune-up',Plumbing:'a faucet replacement',Electrical:'a ceiling fan installation'}[trade];
+ const box=document.getElementById('sample');
+ if(!box||!job)return;
+ box.innerHTML=`<p><b>Caller</b> · Can I schedule ${job}?</p>
+ <p><b>Ava</b> · I’m Ava, the AI receptionist. May I save your name, callback number and service request to book a demo?</p>
+ <details><summary class="gold">Caller agrees · Show booking example</summary>
+ <p>Jordan Lee · 602-555-0100<br>Requested ${job} · Tuesday at 2 PM Phoenix time</p>
+ <p>If available, confirm the demo time and save one booking. If taken, offer another time. No technician is dispatched.</p></details>
+ <details><summary class="gold">Outreach draft</summary><p>Hi, I’m Tywan with Aventoris Group in Phoenix. When your team is out on a job, who picks up the next call? I can show you how Ava handles a request for ${job} and saves the callback details. Would you have ten minutes this week?</p></details>`;
+}
+function dueTasks(){
+ const today=phoenixDate(), rows=[];
+ const add=(kind,i,label,button='')=>rows.push(`<div class="record"><p>${safe(label)}</p>${button}<button onclick="show('${kind}');edit(${i})">Review record</button></div>`);
+ db.clients.forEach((r,i)=>{
+ const name=r.Company||r.Name||r.Email;
+ if(r.Stage==='Onboarding')add('clients',i,name+' · '+(pending(r).join(', ')||'Ready for activation review'));
+ const due=r['Next invoice'];
+ if(r.Stage==='Active'&&due&&due<=today&&!db.invoices.some(x=>x.Client===r.Company&&x['Due Date']===due))
+ add('clients',i,name+' · Billing due '+due+' · Check Stripe first to avoid duplicate billing.',`<button onclick="prepareInvoice(${i})">Prepare invoice</button>`);
+ });
+ db.invoices.forEach((r,i)=>{
+ if(late(r)||r.Status==='Unpaid'&&r['Due Date']===today)add('invoices',i,r.Client+' · $'+Number(r.Amount).toFixed(2)+' · '+(late(r)?'Past due':'Due today'),actions('invoices',r,i));
+ });
+ db.leads.forEach((r,i)=>{
+ if(!demo(r)&&!['Closed','Converted'].includes(r.Status)&&r['Follow-up date']&&r['Follow-up date']<=today&&!(r.Status==='New'&&r['Missed call']==='Yes'))
+ add('leads',i,r.Name+' · '+(r.Phone||r.Email||'')+' · Follow up '+r['Follow-up date']);
+ });
+ return rows;
+}
 function reviewQueue(){
- const tasks=[];
+ const tasks=dueTasks();
  db.appointments.forEach((r,i)=>{
- if(!demo(r)&&r.Date>=phoenixDate()&&r.Time&&r['Confirmation sent']!=='Yes')tasks.push('<div class="record"><p>'+safe(r.Client)+' · '+safe(r.Date)+' '+safe(r.Time)+' Phoenix</p>'+actions('appointments',r,i)+'<button onclick="show(\'appointments\');edit('+i+')">Update status</button></div>');
+ const left=Date.parse(r.Date+'T'+r.Time+'-07:00')-Date.now();
+ if(!demo(r)&&left>0&&left<=86400000&&r['Confirmation sent']==='Yes'&&r['Reminder sent']!=='Yes')
+ tasks.push(`<div class="record"><p>${safe(r.Client)} · ${safe(r.Date)} ${safe(r.Time)} Phoenix · Due within 24 hours</p><button onclick="draft('appointments',${i},true)">Review reminder</button> <button onclick="show('appointments');edit(${i})">Update status</button></div>`);
+ });
+ db.appointments.forEach((r,i)=>{
+ if(!demo(r)&&r.Date&&r.Time&&Date.parse(r.Date+'T'+r.Time+'-07:00')>Date.now()&&r['Confirmation sent']!=='Yes')tasks.push('<div class="record"><p>'+safe(r.Client)+' · '+safe(r.Date)+' '+safe(r.Time)+' Phoenix</p>'+actions('appointments',r,i)+'<button onclick="show(\'appointments\');edit('+i+')">Update status</button></div>');
  });
  db.leads.forEach((r,i)=>{
  if(!demo(r)&&r.Status==='New'&&r['Missed call']==='Yes')tasks.push('<div class="record"><p>Missed call · '+safe(r.Name)+' · '+safe(r.Phone)+'</p><button onclick="show(\'leads\');edit('+i+')">Review callback</button></div>');
  });
- return '<h2>Follow-ups</h2><p>Review upcoming confirmations and missed calls logged under Leads. Mark confirmations sent or leads contacted after handling them. No messages are sent automatically.</p><dialog id="preview"></dialog>'+ (tasks.join('')||'<p>Nothing waiting for review.</p>');
+ return '<h2>Follow-ups</h2><p>Review onboarding, billing, scheduled callbacks and confirmations. Clear or advance follow-up dates after contact. Mark confirmations sent or leads contacted after handling them. No messages are sent automatically.</p><dialog id="preview"></dialog>'+ (tasks.join('')||'<p>Nothing waiting for review.</p>');
 }
 function testBilling(){
 if(session?.user.id!=='ddb49cdf-bd46-4494-a2be-712d404f24da')return '';
@@ -225,6 +270,7 @@ if(page==='reception'){
  return;
 }
 if(page==='dashboard'){
+queueMicrotask(()=>sampleCall('HVAC'));
 let revenue=db.invoices.filter(x=>x.Status==='Paid')
 .reduce((s,x)=>s+(Number(x.Amount)||0),0);
 const outstanding=db.invoices.filter(x=>x.Status!=='Paid').reduce((s,x)=>s+(Number(x.Amount)||0),0);
@@ -245,7 +291,7 @@ app.innerHTML=`
 <div class="card">Active Workflows<div class="number">${db.workflows.filter(x=>x.Status==='Ready for review').length}</div></div>
 <div class="card">Overdue Invoices<div class="number">${overdue}</div></div>
 </div>
-${portfolio()}<div class="card summary"><h3>Business snapshot</h3><p>Outstanding invoices: <strong>${outstanding.toFixed(2)}</strong></p><p>Open leads: <strong>${openLeads}</strong></p><p>Workflows awaiting review: <strong>${db.workflows.filter(x=>x.Status==='Ready for review').length}</strong></p></div>
+${launchDesk()}${portfolio()}<div class="card summary"><h3>Business snapshot</h3><p>Outstanding invoices: <strong>${outstanding.toFixed(2)}</strong></p><p>Open leads: <strong>${openLeads}</strong></p><p>Workflows awaiting review: <strong>${db.workflows.filter(x=>x.Status==='Ready for review').length}</strong></p></div>
 <dialog id="preview"></dialog><div class="card summary"><h3>Invoice follow-up</h3>${db.invoices.map((r,i)=>late(r)?`<p>${safe(r.Client)} · $${Number(r.Amount).toFixed(2)}</p><button onclick="draft('invoices',${i})">Review reminder</button>`:'').join('')||'<p>No past-due invoices.</p>'}<p>Refresh records to check again. Emails require your approval in your email app.</p></div><h3>Quick actions</h3><div class="quick"><button onclick="show('reception')">Take a call</button><button onclick="show('clients')">Add client</button><button onclick="show('invoices')">Add invoice</button><button onclick="show('appointments')">Book appointment</button><button onclick="show('leads')">Add lead</button></div>
 <div class="card summary"><h3>Upcoming appointments</h3>${upcoming.map(x=>`<p>${safe(x.Date)} ${safe(x.Time)} — ${safe(x.Client)} · ${safe(x.Service)}</p>`).join('')||'<p>No upcoming appointments.</p>'}</div>
 <h3>Business Command Center</h3>
@@ -255,7 +301,7 @@ return;
 let fields=types[page];
 let item=editing>=0?db[page][editing]:{};
 let form=fields.map((f,i)=>{
-if(['Confirmation sent','Missed call','Portal access'].includes(f)){
+if(['Confirmation sent','Reminder sent','Missed call','Portal access'].includes(f)){
  const choices=f==='Portal access'?['Disabled','Enabled']:['No','Yes'];
  return '<label>'+f+'<select id="f'+i+'">'+choices.map(x=>'<option '+(item[f]===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>';
 }
@@ -270,7 +316,7 @@ if(f==='Status'){
 let options=page==='invoices'?['Unpaid','Paid','Overdue']:page==='leads'?['New','Contacted','Qualified','Converted','Closed']:page==='workflows'?['Draft','Ready for review','Completed','Paused']:['Planned','Active','Paused'];
 return `<label>${f}</label><select id="f${i}">${options.map(o=>`<option ${item[f]===o?'selected':''}>${o}</option>`).join('')}</select>`;
 }
-let type=({'Next invoice':'date','Monthly fee':'number','Escalation phone':'tel',Date:'date','Due Date':'date',Time:'time',Email:'email',Phone:'tel',Amount:'number'})[f]||'text';
+let type=({'Follow-up date':'date','Next invoice':'date','Monthly fee':'number','Escalation phone':'tel',Date:'date','Due Date':'date',Time:'time',Email:'email',Phone:'tel',Amount:'number'})[f]||'text';
 return `<label>${f}</label><input id="f${i}" type="${type}" value="${val}" ${type==='number'?'min="0" step="0.01"':''} ${i===0||f==='Amount'||(page==='appointments'&&['Date','Time'].includes(f))?'required':''}>`;
 }).join('');
 app.innerHTML=`
@@ -309,6 +355,7 @@ if(kind==='clients'&&record['Portal access']==='Enabled'){
 }
 if(record._workspace&&record._workspace!==db[kind][index]?._workspace&&!confirm('Assign this record to '+workspaceName(record)+'? It will be shared when access is active.'))return;
 if(kind==='clients'&&record.Stage==='Active'&&pending(record).length)return alert('Complete before activation — '+pending(record).join(', '));
+if(['leads','appointments'].includes(kind)&&demo(db[kind][index]||{})&&!demo(record))return alert('Keep the demo prefix on practice records.');
 if(!record[types[kind][0]])return alert('Enter a name.');
 if(kind==='appointments'&&db.appointments.some((a,i)=>i!==index&&(a._workspace||'')===(record._workspace||'')&&a.Date===record.Date&&Math.abs(Date.parse('2000-01-01T'+a.Time+'Z')-Date.parse('2000-01-01T'+record.Time+'Z'))<3600000))return alert('This overlaps a one-hour appointment. Choose another time.');
 await mutate(()=>index>=0?cloud.from('business_records').update({data:record}).eq('id',ids[kind][index]).eq('owner_id',session.user.id).select('id').single():cloud.from('business_records').insert({kind,data:record}).select('id').single(),intake?'leads':kind);
